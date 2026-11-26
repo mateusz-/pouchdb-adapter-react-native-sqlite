@@ -309,10 +309,10 @@ async function sqliteBulkDocs(
   })
 
   await transaction(async (txn: Transaction) => {
+    tx = txn
     await verifyAttachments()
 
     try {
-      tx = txn
       await fetchExistingDocs()
       await websqlProcessDocs()
       sqliteChanges.notify(api._name)

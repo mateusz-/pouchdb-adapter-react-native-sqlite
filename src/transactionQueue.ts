@@ -4,7 +4,7 @@ import { logger } from './debug'
 export interface PendingTransaction {
   readonly: boolean
   start: (tx: Transaction) => Promise<void>
-  finish: () => void
+  finish: (error?: unknown) => void
 }
 
 export class TransactionQueue {
@@ -31,6 +31,7 @@ export class TransactionQueue {
       }
 
       setImmediate(async () => {
+        let error: unknown
         try {
           if (tx.readonly) {
             logger.debug('---> transaction start!')
@@ -44,12 +45,14 @@ export class TransactionQueue {
             logger.debug('---> write transaction start!')
             await this.db.transaction(tx.start)
           }
+        } catch (err) {
+          error = err
         } finally {
           logger.debug(
             '<--- transaction finished! queue.length:',
             this.queue.length
           )
-          tx.finish()
+          tx.finish(error)
           this.inProgress = false
           if (this.queue.length) this.run()
         }
@@ -60,15 +63,29 @@ export class TransactionQueue {
   }
 
   async push(fn: (tx: Transaction) => Promise<void>) {
-    return new Promise<void>((resolve) => {
-      this.queue.push({ readonly: false, start: fn, finish: resolve })
+    return new Promise<void>((resolve, reject) => {
+      this.queue.push({
+        readonly: false,
+        start: fn,
+        finish: (error) => {
+          if (error) reject(error)
+          else resolve()
+        },
+      })
       this.run()
     })
   }
 
   async pushReadOnly(fn: (tx: Transaction) => Promise<void>) {
-    return new Promise<void>((resolve) => {
-      this.queue.push({ readonly: true, start: fn, finish: resolve })
+    return new Promise<void>((resolve, reject) => {
+      this.queue.push({
+        readonly: true,
+        start: fn,
+        finish: (error) => {
+          if (error) reject(error)
+          else resolve()
+        },
+      })
       this.run()
     })
   }
