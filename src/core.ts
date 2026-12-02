@@ -675,22 +675,42 @@ function SqlPouch(opts: OpenDatabaseOptions, cb: (err: any) => void) {
     opts: any,
     callback: (err: any, response?: any) => void
   ) => {
-    let res: any
-    const tx: Transaction = opts.ctx
     const digest = attachment.digest
     const type = attachment.content_type
     const sql =
       'SELECT escaped, body AS body FROM ' + ATTACH_STORE + ' WHERE digest=?'
-    tx.execute(sql, [digest]).then((result) => {
-      const item = result.rows[0]!
-      const data = item.body
-      if (opts.binary) {
-        res = binStringToBlob(data, type)
-      } else {
-        res = btoa(data)
+
+    const decode = (data: any) =>
+      opts.binary ? binStringToBlob(data, type) : btoa(data)
+
+    const load = async (tx: Transaction) => {
+      const result = await tx.execute(sql, [digest])
+      const item = result.rows[0]
+      if (!item) {
+        callback(createError(MISSING_DOC, 'missing'))
+        return
       }
-      callback(null, res)
-    })
+      callback(null, decode(item.body))
+    }
+
+    // Replication calls getAttachment after _get's readTransaction has
+    // already resolved, so opts.ctx may be finalized. Open a new read
+    // transaction when none is provided or when the shared ctx fails.
+    const loadWithOwnTxn = () => {
+      readTransaction(async (tx: Transaction) => {
+        try {
+          await load(tx)
+        } catch (e: any) {
+          handleSQLiteError(e, callback)
+        }
+      }).catch((e: any) => handleSQLiteError(e, callback))
+    }
+
+    if (opts.ctx) {
+      load(opts.ctx).catch(() => loadWithOwnTxn())
+    } else {
+      loadWithOwnTxn()
+    }
   }
 
   api._getRevisionTree = (
